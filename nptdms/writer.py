@@ -89,6 +89,7 @@ class TdmsWriter(object):
         self._tdms_version = version
         self._root_written = False
         self._groups_written = set()
+        self._raw_data_indexes = {}
 
         if hasattr(file, "read"):
             # Is a file
@@ -113,6 +114,7 @@ class TdmsWriter(object):
                 )
 
     def open(self):
+        self._raw_data_indexes = {}
         if self._file_path is not None:
             self._file = open(self._file_path, self._file_mode + 'b')
             if self._index_file_path is not None:
@@ -187,13 +189,20 @@ class TdmsWriter(object):
         path_object_pairs.sort(key=lambda p: _path_ordering_key(p[0]))
 
         _objects = [p[1] for p in path_object_pairs]
-        segment = TdmsSegment(_objects, version=self._tdms_version)
+        previous_raw_data_indexes = self._raw_data_indexes
+        segment = TdmsSegment(
+            _objects, version=self._tdms_version, previous_raw_data_indexes=previous_raw_data_indexes)
+        # If either write fails, the next segment must not reuse stale indexes.
+        self._raw_data_indexes = {}
         segment.write(self._file)
 
         if self._index_file is not None:
-            segment = TdmsSegment(_objects, is_index_file=True, version=self._tdms_version)
+            segment = TdmsSegment(
+                _objects, is_index_file=True, version=self._tdms_version,
+                previous_raw_data_indexes=previous_raw_data_indexes)
             segment.write(self._index_file)
 
+        self._raw_data_indexes = segment.raw_data_indexes
         self._root_written = True
         self._groups_written.update(groups_included)
         self._groups_written.update(groups_to_add)
@@ -210,12 +219,13 @@ class TdmsSegment(object):
     """A segment of data to be written to a file
     """
 
-    def __init__(self, objects, is_index_file=False, version=4712):
+    def __init__(self, objects, is_index_file=False, version=4712, previous_raw_data_indexes=None):
         """Initialise a new segment of TDMS data
 
         :param objects: A list of TdmsObject instances.
         :param is_index_file: Whether a written file is a data file (.tdms) or a index file (.tdms_index).
         :param version: The TDMS format version to write, which must be either 4712 (the default) or 4713.
+        :param previous_raw_data_indexes: Complete raw index bytes by object path from the previous segment.
         """
         paths = set(obj.path for obj in objects)
         if len(paths) != len(objects):
@@ -224,6 +234,8 @@ class TdmsSegment(object):
         self.objects = objects
         self._tdms_version = version
         self.is_index_file = is_index_file
+        self._previous_raw_data_indexes = previous_raw_data_indexes or {}
+        self.raw_data_indexes = {}
 
     def write(self, file):
         metadata = self.metadata()
@@ -242,7 +254,13 @@ class TdmsSegment(object):
         metadata.append(Uint32(len(self.objects)))
         for obj in self.objects:
             metadata.append(String(obj.path))
-            metadata.extend(self.raw_data_index(obj))
+            raw_index = self.raw_data_index(obj)
+            index_bytes = b''.join(value.bytes for value in raw_index)
+            self.raw_data_indexes[obj.path] = index_bytes
+            if index_bytes != b'\xFF\xFF\xFF\xFF' and self._previous_raw_data_indexes.get(obj.path) == index_bytes:
+                metadata.append(Uint32(0))
+            else:
+                metadata.extend(raw_index)
             properties = read_properties_dict(obj.properties)
             num_properties = len(properties)
             metadata.append(Uint32(num_properties))

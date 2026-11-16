@@ -22,6 +22,11 @@ as data becomes available.
 If you don't require this functionality you can simple call ``write_segment`` once
 with all of your data.
 
+When consecutive segments contain the same channel with an unchanged data type,
+number of values and encoded data size, the writer reuses its raw data index to
+reduce repeated metadata. Properties are still written as supplied. Each new writer
+session starts with full indexes, including when appending to an existing file.
+
 The :py:meth:`~nptdms.TdmsWriter.write_segment` method takes a list of objects, each of which must be an
 instance of one of:
 
