@@ -526,15 +526,15 @@ def _infer_dtype(data):
         min_value = min(data)
         if max_value >= 2**63 and min_value >= 0:
             return np.dtype('uint64')
-        elif max_value >= 2**32 or min_value < -1 * 2**31:
+        elif max_value >= 2**32 or min_value < -1 * 2**31 or (max_value >= 2**31 and min_value < 0):
             return np.dtype('int64')
         elif max_value >= 2**31 and min_value >= 0:
             return np.dtype('uint32')
-        elif max_value >= 2**16 or min_value < -1 * 2**15:
+        elif max_value >= 2**16 or min_value < -1 * 2**15 or (max_value >= 2**15 and min_value < 0):
             return np.dtype('int32')
         elif max_value >= 2**15 and min_value >= 0:
             return np.dtype('uint16')
-        elif max_value >= 2**8 or min_value < -1 * 2**7:
+        elif max_value >= 2**8 or min_value < -1 * 2**7 or (max_value >= 2**7 and min_value < 0):
             return np.dtype('int16')
         elif max_value >= 2**7 and min_value >= 0:
             return np.dtype('uint8')
