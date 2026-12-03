@@ -517,6 +517,10 @@ def test_can_write_ints_from_list():
 
         (np.uint64, types.Uint64, [0, 2 ** 63]),
         (np.uint64, types.Uint64, [0, 2 ** 64 - 1]),
+
+        (np.int16, types.Int16, [-1, 2 ** 7]),
+        (np.int32, types.Int32, [-1, 2 ** 15]),
+        (np.int64, types.Int64, [-1, 2 ** 31]),
     ]
 
     for expected_dtype, expected_tdms_type, input_data in test_cases:
