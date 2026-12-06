@@ -252,15 +252,16 @@ class TdmsSegment(object):
     def metadata(self):
         metadata = []
         metadata.append(Uint32(len(self.objects)))
+        reuse_index = Uint32(0)
         for obj in self.objects:
-            metadata.append(String(obj.path))
-            raw_index = self.raw_data_index(obj)
-            index_bytes = b''.join(value.bytes for value in raw_index)
-            self.raw_data_indexes[obj.path] = index_bytes
-            if index_bytes != b'\xFF\xFF\xFF\xFF' and self._previous_raw_data_indexes.get(obj.path) == index_bytes:
-                metadata.append(Uint32(0))
+            path = obj.path
+            metadata.append(String(path))
+            index_bytes = self._raw_data_index_bytes(obj)
+            self.raw_data_indexes[path] = index_bytes
+            if index_bytes != b'\xFF\xFF\xFF\xFF' and self._previous_raw_data_indexes.get(path) == index_bytes:
+                metadata.append(reuse_index)
             else:
-                metadata.extend(raw_index)
+                metadata.append(Bytes(index_bytes))
             properties = read_properties_dict(obj.properties)
             num_properties = len(properties)
             metadata.append(Uint32(num_properties))
@@ -270,20 +271,18 @@ class TdmsSegment(object):
                 metadata.append(prop_value)
         return metadata
 
-    def raw_data_index(self, obj):
-        if _object_has_data(obj):
-            num_values = len(obj.data)
-            if obj.data_type == String:
-                # For strings, we also need to write the total data size in bytes
-                total_size = object_data_size(obj.data_type, obj.data)
-                packed = struct.pack(
-                    '<LlLQQ', 28, obj.data_type.enum_value, 1, num_values, total_size)
-            else:
-                packed = struct.pack(
-                    '<LlLQ', 20, obj.data_type.enum_value, 1, num_values)
-            return [Bytes(packed)]
-        else:
-            return [Bytes(b'\xFF\xFF\xFF\xFF')]
+    def _raw_data_index_bytes(self, obj):
+        data = getattr(obj, 'data', None)
+        data_type = obj.data_type if data is not None else None
+        if data_type is None:
+            return b'\xFF\xFF\xFF\xFF'
+
+        num_values = len(data)
+        if data_type == String:
+            # For strings, we also need to write the total data size in bytes
+            total_size = object_data_size(data_type, data)
+            return struct.pack('<LlLQQ', 28, data_type.enum_value, 1, num_values, total_size)
+        return struct.pack('<LlLQ', 20, data_type.enum_value, 1, num_values)
 
     def leadin(self, toc, metadata_size):
         leadin = []
