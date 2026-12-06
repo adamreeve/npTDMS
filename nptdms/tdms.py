@@ -227,7 +227,7 @@ class TdmsFile(object):
         :param arrow_dtypes: Use PyArrow data types in the DataFrame.
         :param align_time: If time_index is true and absolute_time is false,
             align channels using seconds relative to the earliest sample in the file.
-            Requires each channel's wf_start_time property. Defaults to False,
+            Requires each channel to have a wf_start_time property. Defaults to False,
             preserving each channel's own relative time origin.
         :return: The full TDMS file data.
         :rtype: pandas.DataFrame
@@ -479,7 +479,7 @@ class TdmsGroup(object):
         :param arrow_dtypes: Use PyArrow data types in the DataFrame.
         :param align_time: If time_index is true and absolute_time is false,
             align channels using seconds relative to the earliest sample in this group.
-            Requires each channel's wf_start_time property. Defaults to False,
+            Requires each channel to have a wf_start_time property. Defaults to False,
             preserving each channel's own relative time origin.
         :return: The TDMS object data.
         :rtype: pandas.DataFrame
@@ -807,7 +807,7 @@ class TdmsChannel(object):
         :param arrow_dtypes: Use PyArrow data types in the DataFrame.
         :param align_time: If time_index is true and absolute_time is false,
             use seconds relative to this channel's earliest sample as the time index.
-            Requires the channel's wf_start_time property. Defaults to False,
+            Requires the channel to have a wf_start_time property. Defaults to False,
             preserving the channel's own relative time origin.
         :return: The TDMS object data.
         :rtype: pandas.DataFrame

@@ -15,7 +15,7 @@ def from_tdms_file(tdms_file, time_index=False, absolute_time=False, scaled_data
         Set to False to use raw unscaled data.
     :param arrow_dtypes: Use PyArrow data types in the DataFrame.
     :param align_time: With a relative time index, align channels to the earliest
-        sample across the file. Requires each channel's wf_start_time property.
+        sample across the file. Requires each channel to have a wf_start_time property.
     :return: The full TDMS file data.
     :rtype: pandas.DataFrame
     """
@@ -43,7 +43,7 @@ def from_group(group, time_index=False, absolute_time=False, scaled_data=True,
         Set to False to use raw unscaled data.
     :param arrow_dtypes: Use PyArrow data types in the DataFrame.
     :param align_time: With a relative time index, align channels to the earliest
-        sample in this group. Requires each channel's wf_start_time property.
+        sample in this group. Requires each channel to have a wf_start_time property.
     :return: The TDMS object data.
     :rtype: pandas.DataFrame
     """
@@ -67,7 +67,7 @@ def from_channel(channel, time_index=False, absolute_time=False, scaled_data=Tru
         Set to False to use raw unscaled data.
     :param arrow_dtypes: Use PyArrow data types in the DataFrame.
     :param align_time: With a relative time index, use the earliest sample as
-        the time origin. Requires the channel's wf_start_time property.
+        the time origin. Requires the channel to have a wf_start_time property.
     :return: The TDMS object data.
     :rtype: pandas.DataFrame
     """
