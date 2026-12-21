@@ -161,6 +161,7 @@ def test_timestamp_array_get_single_item():
     assert isinstance(array_item, TdmsTimestamp)
     assert array_item.seconds == 3672033331
     assert array_item.second_fractions == 1234567890 * 10 ** 10
+    assert array_item.as_datetime() == datetime(2020, 5, 11, 9, 15, 31, 669261)
 
 
 def test_timestamp_array_field_access():
