@@ -467,6 +467,9 @@ def write_data(file, tdms_object):
     elif tdms_object.data_type == String:
         # Strings are variable size so need to be treated specially
         write_string_values(file, tdms_object.data)
+    elif getattr(getattr(tdms_object.data, 'dtype', None), 'kind', None) == 'O':
+        # The memory of an object array holds pointers rather than values
+        write_values(file, tdms_object.data)
     else:
         try:
             to_file(file, tdms_object.data)
@@ -517,11 +520,27 @@ def object_data_size(data_type, data_values):
 
 
 def _to_np_array(data):
-    if isinstance(data, np.ndarray):
-        return data
+    if not isinstance(data, np.ndarray):
+        data = np.array(data, dtype=_infer_dtype(data))
+    if data.dtype.kind == 'O' and data.ndim == 1:
+        return _convert_object_numbers(data)
+    return data
 
-    dtype = _infer_dtype(data)
-    return np.array(data, dtype=dtype)
+
+def _convert_object_numbers(data):
+    """ Convert an object array of numbers to a numeric array, leaving other object arrays unchanged
+    """
+    number_types = (int, float, complex, np.number, np.bool_)
+    if len(data) == 0 or not isinstance(data[0], number_types):
+        return data
+    for value in data:
+        if not isinstance(value, number_types):
+            raise TypeError("Channel data has both numbers and values of type %s" % type(value).__name__)
+    values = data.tolist()
+    if all(type(value) is int for value in values) and max(values) >= 2 ** 63:
+        # Numpy would use float64 if not all values are this large
+        return np.array(values, dtype=np.uint64)
+    return np.array(values)
 
 
 def _infer_dtype(data):

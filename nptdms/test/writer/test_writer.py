@@ -9,7 +9,7 @@ import tempfile
 
 from nptdms import TdmsFile, TdmsWriter, RootObject, GroupObject, ChannelObject, types
 from nptdms.test import scenarios
-from nptdms.timestamp import TimestampArray
+from nptdms.timestamp import TdmsTimestamp, TimestampArray
 from nptdms.test.util import compare_arrays
 
 
@@ -468,6 +468,45 @@ def test_can_write_tdms_channel_without_data_read_from_file():
     assert channel.data_type is None
     assert len(channel) == 0
     assert channel.properties["prop1"] == "a"
+
+
+@pytest.mark.parametrize("values, expected_type", [
+    ([1.5, 2.5], types.DoubleFloat),
+    ([1, 2.5], types.DoubleFloat),
+    ([1, 2], types.Int64),
+    ([2 ** 63 + 1, 1], types.Uint64),
+    ([True, False], types.Boolean),
+    ([1 + 2j, 3], types.ComplexDoubleFloat),
+])
+def test_can_write_numbers_from_object_array(values, expected_type):
+    input_data = np.array(values, dtype=object)
+
+    output_file = BytesIO()
+    with TdmsWriter(output_file) as tdms_writer:
+        tdms_writer.write_segment([ChannelObject("group", "data", input_data)])
+
+    output_file.seek(0)
+    channel = TdmsFile(output_file)["group"]["data"]
+    assert channel.data_type == expected_type
+    assert channel.data.tolist() == values
+
+
+@pytest.mark.parametrize("values", [[1.5, None], [1.5, "a"]])
+def test_error_raised_mixing_numbers_with_other_types(values):
+    with pytest.raises(TypeError, match="both numbers and values of type"):
+        ChannelObject("group", "data", np.array(values, dtype=object))
+
+
+def test_can_write_list_of_raw_timestamps():
+    timestamps = [TdmsTimestamp(3672033330, 2 ** 63), TdmsTimestamp(3672033331, 0)]
+
+    output_file = BytesIO()
+    with TdmsWriter(output_file) as tdms_writer:
+        tdms_writer.write_segment([ChannelObject("group", "data", timestamps)])
+
+    output_file.seek(0)
+    channel = TdmsFile(output_file, raw_timestamps=True)["group"]["data"]
+    assert list(channel[:]) == timestamps
 
 
 def test_can_write_floats_from_list():
