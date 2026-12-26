@@ -56,7 +56,7 @@ class TdmsTimestamp(object):
         """
         fractions_per_us = _fractions_per_step['us']
         microseconds = (self.second_fractions / fractions_per_us)
-        return datetime(1904, 1, 1, 0, 0, 0) + timedelta(seconds=self.seconds) + timedelta(microseconds=microseconds)
+        return datetime(1904, 1, 1) + timedelta(seconds=int(self.seconds), microseconds=microseconds)
 
     @property
     def bytes(self):
