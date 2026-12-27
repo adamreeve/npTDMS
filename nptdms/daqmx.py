@@ -4,7 +4,8 @@ import struct
 
 from nptdms import types
 from nptdms.base_segment import (
-    BaseSegmentObject, BaseDataReader, RawDataChunk, RawChannelDataChunk, read_interleaved_segment_bytes)
+    BaseSegmentObject, BaseDataReader, RawDataChunk, RawChannelDataChunk, read_interleaved_segment_bytes,
+    select_byte_columns, data_chunk_to_channel_chunk)
 from nptdms.log import log_manager
 
 
@@ -18,8 +19,14 @@ DIGITAL_LINE_SCALER = 0x0000126A
 class DaqmxDataReader(BaseDataReader):
     """ A TDMS segment with DAQmx data
     """
-    def _read_data_chunk(self, file, data_objects, chunk_index):
-        """Read data from DAQmx data segment"""
+    def _read_channel_data_chunk(self, file, data_objects, chunk_index, channel_path):
+        """ Read data from a chunk for a single channel
+        """
+        data_chunk = self._read_data_chunk(file, data_objects, chunk_index, channel_path)
+        return data_chunk_to_channel_chunk(data_chunk, channel_path)
+
+    def _read_data_chunk(self, file, data_objects, chunk_index, channel_path=None):
+        """Read data from DAQmx data segment, optionally only extracting data for a single channel"""
 
         log.debug("Reading DAQmx data segment")
 
@@ -41,18 +48,14 @@ class DaqmxDataReader(BaseDataReader):
             # Now get arrays for each scaler of each channel where the scaler
             # data comes from this raw buffer
             for (i, obj) in enumerate(data_objects):
+                if channel_path is not None and obj.path != channel_path:
+                    continue
                 scalers_for_raw_buffer_index = [
                     scaler for scaler in obj.daqmx_metadata.scalers
                     if scaler.raw_buffer_index == raw_buffer_index]
                 for scaler in scalers_for_raw_buffer_index:
-                    byte_offset = scaler.byte_offset()
-                    scaler_size = scaler.data_type.size
-                    byte_columns = tuple(
-                        range(byte_offset, byte_offset + scaler_size))
-                    # Select columns for this scaler, so that number of values
-                    # will be number of bytes per point * number of data points.
-                    # Then use ravel to flatten the results into a vector.
-                    this_scaler_data = combined_data[:, byte_columns].ravel()
+                    this_scaler_data = select_byte_columns(
+                        combined_data, scaler.byte_offset(), scaler.data_type.size)
                     this_scaler_data = scaler.data_type.from_bytes(this_scaler_data, self.endianness)
                     processed_data = scaler.postprocess_data(this_scaler_data)
                     if obj.data_type == types.DaqMxRawData:

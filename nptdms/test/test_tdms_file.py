@@ -2,10 +2,12 @@
 
 import logging
 import os
+import struct
 import sys
 import tempfile
 import weakref
 from collections import defaultdict
+from io import BytesIO
 from shutil import copyfile
 
 import numpy as np
@@ -13,6 +15,7 @@ import pytest
 from hypothesis import (HealthCheck, assume, example, given, settings,
                         strategies)
 from nptdms import TdmsFile
+from nptdms.common import toc_properties
 from nptdms.log import log_manager
 from nptdms.test import scenarios
 from nptdms.test.util import (BytesIoTestFile, GeneratedFile, basic_segment,
@@ -1104,6 +1107,37 @@ def test_multiple_close_after_open():
         tdms_data.close()
     finally:
         os.remove(temp_file.name)
+
+
+def test_lazily_read_big_endian_interleaved_data_of_different_width():
+    """ Test reading channels individually from big endian interleaved data
+    """
+    expected_data = {
+        'int8': np.array([1, -2, 3], dtype='int8'),
+        'float64': np.array([1.5, -2.5, 3.5], dtype='float64'),
+        'int16': np.array([256, -257, 258], dtype='int16'),
+        'float32': np.array([0.5, 0.25, -0.125], dtype='float32'),
+    }
+    type_ids = {'int8': 1, 'int16': 2, 'float32': 9, 'float64': 10}
+
+    metadata = struct.pack('>L', len(expected_data))
+    for name, values in expected_data.items():
+        path = "/'group'/'{0}'".format(name).encode('utf-8')
+        metadata += struct.pack('>L', len(path)) + path
+        metadata += struct.pack('>LLLQL', 20, type_ids[name], 1, len(values), 0)
+    data = b''.join(
+        values[row:row + 1].astype(values.dtype.newbyteorder('>')).tobytes()
+        for row in range(3) for values in expected_data.values())
+    toc_mask = sum(toc_properties[p] for p in (
+        "kTocMetaData", "kTocRawData", "kTocNewObjList", "kTocInterleavedData", "kTocBigEndian"))
+    lead_in = b'TDSm' + struct.pack('<l', toc_mask) + struct.pack(
+        '>lQQ', 4713, len(metadata) + len(data), len(metadata))
+
+    with TdmsFile.open(BytesIO(lead_in + metadata + data)) as tdms_file:
+        for name, values in expected_data.items():
+            channel = tdms_file['group'][name]
+            compare_arrays(channel[:], values)
+            assert channel[1] == values[1]
 
 
 def test_interleaved_segment_different_length():
