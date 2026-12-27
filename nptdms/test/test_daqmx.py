@@ -456,6 +456,42 @@ def test_mixed_channel_widths():
     np.testing.assert_array_equal(data_3, [33, 34, 35, 36])
 
 
+@pytest.mark.parametrize("byte_offset", [1, 2, 6])
+def test_scaler_outside_raw_data_width(byte_offset):
+    """ Test that a scaler that extends past the end of the raw data rows is an error
+    """
+    metadata = segment_objects_metadata(
+        root_metadata(),
+        group_metadata(),
+        daqmx_channel_metadata("Channel1", 2, [2], [daqmx_scaler_metadata(0, 3, byte_offset)]))
+
+    test_file = GeneratedFile()
+    test_file.add_segment(segment_toc(), metadata, "01 00 02 00")
+    with pytest.raises(IndexError):
+        test_file.load()
+
+
+def test_scalers_with_same_offset_do_not_share_memory():
+    """ Test that data for scalers using the same bytes can be modified independently
+    """
+    properties = {"NI_Number_Of_Scales": (3, "01 00 00 00")}
+    metadata = segment_objects_metadata(
+        root_metadata(),
+        group_metadata(),
+        daqmx_channel_metadata("Channel1", 2, [2], [daqmx_scaler_metadata(0, 3, 0)], properties),
+        daqmx_channel_metadata("Channel2", 2, [2], [daqmx_scaler_metadata(0, 3, 0)], properties))
+
+    test_file = GeneratedFile()
+    test_file.add_segment(segment_toc(), metadata, "01 00 02 00")
+    with test_file.get_tempfile() as temp_file:
+        with TdmsFile.open(temp_file.file) as tdms_file:
+            (chunk, ) = tdms_file.data_chunks()
+            data_1 = chunk["Group"]["Channel1"][:]
+            data_2 = chunk["Group"]["Channel2"][:]
+            data_1[:] = 0
+            np.testing.assert_array_equal(data_2, [1, 2])
+
+
 def test_multiple_scalers_with_same_type():
     """ Test loading a DAQmx file with one channel containing multiple
         format changing scalers of the same type

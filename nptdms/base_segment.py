@@ -173,6 +173,18 @@ def read_interleaved_segment_bytes(f, bytes_per_row, num_values):
     return combined_data
 
 
+def select_byte_columns(combined_data, byte_offset, size):
+    """ Copy adjacent columns from rows of bytes into a new contiguous array of bytes
+    """
+    end = byte_offset + size
+    if end > combined_data.shape[1]:
+        raise IndexError("byte columns %d to %d are out of bounds for rows of %d bytes" % (
+            byte_offset, end - 1, combined_data.shape[1]))
+    # Treating the columns as a single item per row is much faster than copying individual bytes
+    items = combined_data[:, byte_offset:end].view(np.dtype((np.void, size)))
+    return items.flatten().view(np.uint8)
+
+
 def data_chunk_to_channel_chunk(data_chunk, channel_path):
     try:
         return data_chunk.channel_data[channel_path]

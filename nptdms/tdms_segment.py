@@ -12,6 +12,7 @@ from nptdms.base_segment import (
     RawChannelDataChunk,
     RawDataChunk,
     read_interleaved_segment_bytes,
+    select_byte_columns,
     data_chunk_to_channel_chunk,
     fromfile)
 from nptdms.daqmx import (
@@ -488,8 +489,8 @@ class InterleavedDataReader(BaseDataReader):
     """ Reads data in a TDMS segment with interleaved data
     """
 
-    def read_data_chunks(self, file, data_objects, num_chunks):
-        """ Read multiple data chunks at once
+    def read_data_chunks(self, file, data_objects, num_chunks, channel_path=None):
+        """ Read multiple data chunks at once, optionally only extracting data for a single channel
         """
         if len(data_objects) == 0:
             return []
@@ -497,13 +498,13 @@ class InterleavedDataReader(BaseDataReader):
             set((o.number_values for o in data_objects))) == 1)
         if not same_length:
             raise ValueError("Cannot read interleaved data with different chunk sizes")
-        return [self._read_interleaved_chunks(file, data_objects, num_chunks)]
+        return [self._read_interleaved_chunks(file, data_objects, num_chunks, channel_path)]
 
     def read_channel_data_chunks(self, file, data_objects, channel_path, chunk_offset, stop_chunk):
         """ Read multiple data chunks for a single channel at once
         """
         num_chunks = stop_chunk - chunk_offset
-        all_chunks = self.read_data_chunks(file, data_objects, num_chunks)
+        all_chunks = self.read_data_chunks(file, data_objects, num_chunks, channel_path)
         return [data_chunk_to_channel_chunk(chunk, channel_path) for chunk in all_chunks]
 
     def _read_data_chunk(self, file, data_objects, chunk_index):
@@ -511,7 +512,7 @@ class InterleavedDataReader(BaseDataReader):
         """
         raise NotImplementedError("Reading a single chunk is not implemented for interleaved data")
 
-    def _read_interleaved_chunks(self, file, data_objects, num_chunks):
+    def _read_interleaved_chunks(self, file, data_objects, num_chunks, channel_path=None):
         """Read interleaved data where all channels have a sized data type and the same length
         """
         total_data_width = sum(o.data_type.size for o in data_objects)
@@ -525,15 +526,11 @@ class InterleavedDataReader(BaseDataReader):
         channel_data = {}
         data_pos = 0
         for (i, obj) in enumerate(data_objects):
-            byte_columns = tuple(
-                range(data_pos, obj.data_type.size + data_pos))
-            log.debug("Byte columns for channel %d: %s", i, byte_columns)
-            # Select columns for this channel, so that number of values will
-            # be number of bytes per point * number of data points.
-            # Then use ravel to flatten the results into a vector.
-            object_data = combined_data[:, byte_columns].ravel()
-            object_data = obj.data_type.from_bytes(object_data, self.endianness)
-            channel_data[obj.path] = object_data
+            if channel_path is None or obj.path == channel_path:
+                log.debug("Byte offset for channel %d: %d", i, data_pos)
+                object_data = select_byte_columns(combined_data, data_pos, obj.data_type.size)
+                object_data = obj.data_type.from_bytes(object_data, self.endianness)
+                channel_data[obj.path] = object_data
             data_pos += obj.data_type.size
 
         return RawDataChunk.channel_data(channel_data)
