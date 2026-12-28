@@ -29,8 +29,9 @@ class TdmsTimestamp(object):
         return "TdmsTimestamp({0}, {1})".format(self.seconds, self.second_fractions)
 
     def __str__(self):
-        dt = EPOCH + np.timedelta64(self.seconds, 's')
-        fraction_string = "{0:.6f}".format(self.second_fractions * 2.0 ** -64).split('.')[1]
+        # Rounding to microseconds may round the fractions up to a whole second
+        carry, fraction_string = "{0:.6f}".format(self.second_fractions * 2.0 ** -64).split('.')
+        dt = EPOCH + np.timedelta64(self.seconds, 's') + np.timedelta64(int(carry), 's')
         return "{0}.{1}".format(dt, fraction_string)
 
     def __eq__(self, other):
