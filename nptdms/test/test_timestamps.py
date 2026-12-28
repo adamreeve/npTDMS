@@ -149,6 +149,14 @@ def test_timestamp_str():
     assert str(timestamp) == '2020-05-11T09:15:30.669261'
 
 
+def test_timestamp_str_rounds_up_to_next_second():
+    """Test fractions that round up to a whole second when formatted with microseconds"""
+    third = 2 ** 64 // 3
+    timestamp = TdmsTimestamp(3672033359, 3 * third)
+    assert str(timestamp) == '2020-05-11T09:16:00.000000'
+    assert str(timestamp) == timestamp.as_datetime().isoformat(timespec='microseconds')
+
+
 def test_timestamp_array_slicing():
     timestamp_array = _get_test_timestamp_array()
     array_slice = timestamp_array[0:2]
