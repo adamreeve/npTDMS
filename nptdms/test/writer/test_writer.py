@@ -13,6 +13,27 @@ from nptdms.timestamp import TimestampArray
 from nptdms.test.util import compare_arrays
 
 
+@pytest.mark.parametrize("order", [["a", "text", "b"], ["b", "text", "a"], ["b", "b", "a", "text", "b"]])
+def test_read_channels_in_any_order_when_segments_differ(order):
+    """ The position of a channel can differ between segments, and a channel can be missing from a segment
+    """
+    segments = [
+        [("a", [1, 2]), ("text", ["first"]), ("b", [3])],
+        [("b", [4]), ("a", [5, 6])],
+        [("text", ["second"]), ("b", [7]), ("a", [8, 9])],
+    ]
+    expected = {"a": [1, 2, 5, 6, 8, 9], "text": ["first", "second"], "b": [3, 4, 7]}
+    stream = BytesIO()
+    with TdmsWriter(stream) as writer:
+        for segment in segments:
+            writer.write_segment([ChannelObject("group", name, data) for name, data in segment])
+
+    stream.seek(0)
+    with TdmsFile.open(stream) as tdms_file:
+        for name in order:
+            np.testing.assert_array_equal(tdms_file["group"][name][:], expected[name])
+
+
 def test_can_read_tdms_file_after_writing():
     a_input = np.linspace(0.0, 1.0, 100, dtype='float32')
     b_input = np.linspace(0.0, 100.0, 100, dtype='float64')

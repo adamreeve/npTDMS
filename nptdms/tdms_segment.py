@@ -48,6 +48,7 @@ class TdmsSegment(object):
         'has_daqmx_objects_cached',
         'chunk_size_cached',
         'data_objects_cached',
+        'last_channel_position',
         'index',
         'list_source',
         'index_dependencies',
@@ -67,6 +68,8 @@ class TdmsSegment(object):
         self.has_daqmx_objects_cached = None
         self.chunk_size_cached = None
         self.data_objects_cached = None
+        # Index into the data objects and byte offset within a chunk of the last channel found
+        self.last_channel_position = (0, 0)
         # Index of this segment within the file
         self.index = index
         # Index of the segment whose metadata produced the list of objects used by this segment
@@ -419,12 +422,33 @@ class TdmsSegment(object):
             In the base case we read each chunk individually but subclasses can override this
         """
         reader = self._get_data_reader()
+        if isinstance(reader, ContiguousDataReader) and self.final_chunk_lengths_override is None:
+            reader.channel_location = self._find_contiguous_channel(data_objects, channel_path)
+
         initial_position = file.tell()
         for i, chunk in enumerate(reader.read_channel_data_chunks(
                 file, data_objects, channel_path, chunk_offset, stop_chunk
         )):
             yield chunk
             file.seek(initial_position + (i + 1) * chunk_size)
+
+    def _find_contiguous_channel(self, data_objects, channel_path):
+        """ Find the object for a channel and its byte offset within a full chunk
+
+            Channels are often read in the order they are stored, so the last channel found and the one after it
+            are checked before searching from the start.
+        """
+        last_index, last_offset = self.last_channel_position
+        for index, offset, objects in [
+                (last_index, last_offset, data_objects[last_index:last_index + 2]),
+                (0, 0, data_objects)]:
+            for obj in objects:
+                if obj.path == channel_path:
+                    self.last_channel_position = (index, offset)
+                    return obj, offset
+                index += 1
+                offset += obj.data_size
+        return None, 0
 
     def _get_data_reader(self):
         endianness = '>' if (self.toc_mask & toc_properties['kTocBigEndian']) else '<'
@@ -543,6 +567,9 @@ class ContiguousDataReader(BaseDataReader):
     """ Reads data in a TDMS segment with contiguous (non-interleaved) data
     """
 
+    # Object and byte offset within a chunk for the channel being read, if already known
+    channel_location = None
+
     def _read_data_chunk(self, file, data_objects, chunk_index):
         log.debug("Reading contiguous data chunk")
         object_data = {}
@@ -554,6 +581,13 @@ class ContiguousDataReader(BaseDataReader):
     def _read_channel_data_chunk(self, file, data_objects, chunk_index, channel_path):
         """ Read data from a chunk for a single channel
         """
+        if self.channel_location is not None:
+            obj, offset = self.channel_location
+            if obj is None:
+                return RawChannelDataChunk.empty()
+            file.seek(file.tell() + offset)
+            return RawChannelDataChunk.channel_data(obj.read_values(file, obj.number_values, self.endianness))
+
         channel_data = RawChannelDataChunk.empty()
         current_position = file.tell()
         for obj in data_objects:
