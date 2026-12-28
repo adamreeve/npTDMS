@@ -481,6 +481,15 @@ def to_file(file, array):
 
     if array.dtype.kind in 'biufc':
         array = array.astype(array.dtype.newbyteorder('<'), copy=False)
+    elif isinstance(array, TimestampArray):
+        # Big-endian timestamps also reverse the field order. A structured
+        # cast alone would match fields by position rather than name.
+        dtype = np.dtype([('second_fractions', '<u8'), ('seconds', '<i8')])
+        if array.dtype != dtype:
+            packed = np.empty(array.shape, dtype=dtype)
+            packed['second_fractions'] = array.second_fractions
+            packed['seconds'] = array.seconds
+            array = packed
     try:
         file.write(memoryview(array))
     except (TypeError, BufferError, UnsupportedOperation):

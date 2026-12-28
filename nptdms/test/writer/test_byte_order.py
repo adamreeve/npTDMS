@@ -1,4 +1,4 @@
-"""Numeric channel arrays must match the byte order of written TDMS segments."""
+"""Channel arrays must match the byte order of written TDMS segments."""
 
 from io import BytesIO
 import struct
@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from nptdms import ChannelObject, TdmsFile, TdmsWriter, types
+from nptdms.timestamp import TimestampArray
 
 
 @pytest.mark.parametrize('byte_order', ['<', '>'])
@@ -91,6 +92,40 @@ def test_numeric_object_with_declared_type_uses_little_endian_payload():
 
 
 def test_copy_channel_from_big_endian_tdms_file():
+    source = TdmsFile.read(_big_endian_file(types.Int16, struct.pack('>hh', 0x0102, -3)))
+    np.testing.assert_array_equal(source['g']['a'][:], [0x0102, -3])
+    output = BytesIO()
+    with TdmsWriter(output) as writer:
+        writer.write_segment([source['g']['a']])
+    np.testing.assert_array_equal(TdmsFile.read(BytesIO(output.getvalue()))['g']['a'][:], [0x0102, -3])
+
+
+def test_copy_raw_timestamp_chunk_from_big_endian_tdms_file():
+    payload = struct.pack('>qQqQ', 3672033330, 1, -1, 2**63 + 42)
+    output = BytesIO()
+    with TdmsFile.open(_big_endian_file(types.TimeStamp, payload), raw_timestamps=True) as source:
+        with TdmsWriter(output) as writer:
+            for chunk in source['g']['a'].data_chunks():
+                writer.write_segment(ChannelObject('g', 'a', chunk[:]))
+
+    actual = TdmsFile.read(BytesIO(output.getvalue()), raw_timestamps=True)['g']['a'][:]
+    np.testing.assert_array_equal(actual.seconds, np.array([3672033330, -1], dtype='int64'))
+    np.testing.assert_array_equal(actual.second_fractions, np.array([1, 2**63 + 42], dtype='uint64'))
+
+
+def test_write_raw_timestamps_with_seconds_first():
+    dtype = [('seconds', '<i8'), ('second_fractions', '<u8')]
+    data = TimestampArray(np.array([(12, 1), (34, 2)], dtype=dtype))[::-1]
+    data.flags.writeable = False
+    output = BytesIO()
+    with TdmsWriter(output) as writer:
+        writer.write_segment(ChannelObject('g', 'a', data))
+    contents = output.getvalue()
+    metadata_size, = struct.unpack_from('<Q', contents, 20)
+    assert contents[28 + metadata_size:] == struct.pack('<QqQq', 2, 34, 1, 12)
+
+
+def _big_endian_file(data_type, payload):
     def object_metadata(path, index):
         encoded = path.encode('utf-8')
         return struct.pack('>I', len(encoded)) + encoded + index + struct.pack('>I', 0)
@@ -99,13 +134,8 @@ def test_copy_channel_from_big_endian_tdms_file():
     metadata = struct.pack('>I', 3)
     metadata += object_metadata('/', no_data)
     metadata += object_metadata("/'g'", no_data)
-    metadata += object_metadata("/'g'/'a'", struct.pack('>IIIQ', 20, 2, 1, 2))
-    payload = struct.pack('>hh', 0x0102, -3)
+    index = struct.pack('>IIIQ', 20, data_type.enum_value, 1, len(payload) // data_type.size)
+    metadata += object_metadata("/'g'/'a'", index)
     contents = b'TDSm' + struct.pack('<I', 0x4E)
     contents += struct.pack('>IQQ', 4712, len(metadata) + len(payload), len(metadata))
-    source = TdmsFile.read(BytesIO(contents + metadata + payload))
-    np.testing.assert_array_equal(source['g']['a'][:], [0x0102, -3])
-    output = BytesIO()
-    with TdmsWriter(output) as writer:
-        writer.write_segment([source['g']['a']])
-    np.testing.assert_array_equal(TdmsFile.read(BytesIO(output.getvalue()))['g']['a'][:], [0x0102, -3])
+    return BytesIO(contents + metadata + payload)
