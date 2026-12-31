@@ -491,7 +491,7 @@ class InterleavedDataReader(BaseDataReader):
     def read_data_chunks(self, file, data_objects, num_chunks, chunk_offset=0):
         """ Read multiple data chunks at once
         """
-        if len(data_objects) == 0 or num_chunks == 0:
+        if len(data_objects) == 0:
             return []
         same_length = (len(
             set((o.number_values for o in data_objects))) == 1)
@@ -501,8 +501,9 @@ class InterleavedDataReader(BaseDataReader):
         # segment's lead-in as sample rows, even if the file continues.
         first = data_objects[0]
         num_values = first.number_values * int(num_chunks)
-        if self.final_chunk_lengths_override is not None and chunk_offset + num_chunks == self.num_chunks:
-            num_values -= first.number_values - self.final_chunk_lengths_override.get(first.path, 0)
+        final_lengths = self.final_chunk_lengths_override
+        if num_chunks and final_lengths is not None and chunk_offset + num_chunks == self.num_chunks:
+            num_values -= first.number_values - final_lengths.get(first.path, 0)
         return [self._read_interleaved_chunks(file, data_objects, num_values)]
 
     def read_channel_data_chunks(self, file, data_objects, channel_path, chunk_offset, stop_chunk):

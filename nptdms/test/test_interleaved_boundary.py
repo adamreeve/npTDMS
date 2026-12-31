@@ -39,3 +39,20 @@ def test_interleaved_short_chunk_stops_before_next_segment(method):
             assert channel[3] == 4  # complete chunk before the short one
             assert channel[5] == 6
             assert channel[6] == 7  # must not reuse bytes from the next header
+
+
+def test_empty_interleaved_segment_preserves_chunk_offsets():
+    source = GeneratedFile()
+    toc = ('kTocMetaData', 'kTocNewObjList', 'kTocRawData', 'kTocInterleavedData')
+    metadata = segment_objects_metadata(
+        channel_metadata("/'g'/'x'", 3, 3), channel_metadata("/'g'/'y'", 3, 3))
+    for values in (range(1, 4), (), range(4, 7)):
+        rows = np.array([(i, -i) for i in values], dtype='<i4')
+        source.add_segment(toc, metadata, rows.tobytes(), binary_data=True)
+    with TdmsFile.open(source.get_bytes_io_file()) as tdms:
+        expected = [(0, 3), (3, 0), (3, 3)]
+        chunks = [chunk['g']['x'] for chunk in tdms.data_chunks()]
+        assert [(chunk.offset, len(chunk)) for chunk in chunks] == expected
+        channel = tdms['g']['x']
+        assert [(chunk.offset, len(chunk)) for chunk in channel.data_chunks()] == expected
+        np.testing.assert_array_equal(channel[:], np.arange(1, 7))
