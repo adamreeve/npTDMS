@@ -93,7 +93,11 @@ then channel data is read as required::
 
 TDMS files are written in multiple segments, where each segment can in turn have
 multiple chunks of data.
-When accessing a value or a slice of data in a channel, npTDMS will read whole chunks at a time.
+For a slice of a fixed-width channel, npTDMS reads the requested range of samples,
+or the corresponding rows if channels are interleaved. A stepped slice reads
+the span between its endpoints before applying the step. Single index lookups,
+variable-length strings and DAQmx channels may still read a whole chunk.
+
 npTDMS also allows streaming data from a file chunk by chunk using
 :py:meth:`nptdms.TdmsFile.data_chunks`. This is a generator that produces instances of
 :py:class:`~nptdms.DataChunk`.

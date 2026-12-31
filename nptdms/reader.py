@@ -183,6 +183,8 @@ class TdmsReader(object):
         else:
             # Make sure we're not trying to read more data than is actually available
             length = min(length, max_length_from_offset)
+        if length <= 0:
+            return
         end_index = offset + length
 
         # Binary search to find first and last segments to read
@@ -203,6 +205,7 @@ class TdmsReader(object):
             segment_start_index = (
                 0 if segment_index == first_segment else segment_offsets[segment_index - first_segment - 1])
             remaining_values_to_skip = 0
+            remaining_values_to_trim = 0
 
             # For the first and last segments, we may not need to read all chunks,
             # and may need to trim some data from the beginning or end of the chunk.
@@ -224,9 +227,20 @@ class TdmsReader(object):
                     num_values_to_trim -= final_chunk_size
 
                 num_chunks -= num_values_to_trim // chunk_size
+                remaining_values_to_trim = num_values_to_trim % chunk_size
 
-            for i, chunk in enumerate(
-                    segment.read_raw_data_for_channel(self._file, channel_path, chunk_offset, num_chunks)):
+            # Pass segment-relative sample bounds down to fixed-width readers.
+            # Strings and DAQmx still need the existing post-read trim.
+            value_range = None
+            partial = remaining_values_to_skip or remaining_values_to_trim or segment.final_chunk_lengths_override
+            if partial and segment.can_read_partial_chunk(segment_obj):
+                start = int(segment_start_index)
+                stop = min(int(end_index), int(segment_offsets[segment_index - first_segment]))
+                value_range = (max(0, int(offset) - start), stop - start)
+                remaining_values_to_skip = 0
+
+            for i, chunk in enumerate(segment.read_raw_data_for_channel(
+                    self._file, channel_path, chunk_offset, num_chunks, value_range)):
                 skip = remaining_values_to_skip if i == 0 else 0
                 values_read += len(chunk) - skip
                 trim = 0 if values_read < length else values_read - length

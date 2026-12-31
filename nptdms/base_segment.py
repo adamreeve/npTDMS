@@ -41,10 +41,11 @@ class BaseDataReader(object):
     """ Abstract base class for reading data in a segment
     """
 
-    def __init__(self, num_chunks, final_chunk_lengths_override, endianness):
+    def __init__(self, num_chunks, final_chunk_lengths_override, endianness, value_range=None):
         self.num_chunks = num_chunks
         self.final_chunk_lengths_override = final_chunk_lengths_override
         self.endianness = endianness
+        self.value_range = value_range
 
     def read_data_chunks(self, file, data_objects, num_chunks):
         """ Read multiple data chunks at once

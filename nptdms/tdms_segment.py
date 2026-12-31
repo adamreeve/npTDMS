@@ -290,13 +290,18 @@ class TdmsSegment(object):
         for chunk in self._read_data_chunks(f, data_objects, self.num_chunks):
             yield chunk
 
-    def read_raw_data_for_channel(self, f, channel_path, chunk_offset=0, num_chunks=None):
+    def can_read_partial_chunk(self, obj):
+        """Whether the channel reader can seek to an individual sample or row."""
+        return not self._have_daqmx_objects() and obj.data_type.size is not None
+
+    def read_raw_data_for_channel(self, f, channel_path, chunk_offset=0, num_chunks=None, value_range=None):
         """Read raw data from a TDMS segment
 
         :param f: Open TDMS file object
         :param channel_path: Path of channel to read data for
         :param chunk_offset: Index of chunk to begin reading from
         :param num_chunks: Number of chunks to read, or None to read to the end
+        :param value_range: Optional (start, stop) in channel values, relative to this segment
         :returns: A generator of RawChannelDataChunk objects with raw channel data for
             a single channel in this segment.
         """
@@ -316,7 +321,7 @@ class TdmsSegment(object):
             f.seek(chunk_size * chunk_offset, os.SEEK_CUR)
         stop_chunk = self.num_chunks if num_chunks is None else num_chunks + chunk_offset
         for chunk in self._read_channel_data_chunks(
-                f, self._get_data_objects(), channel_path, chunk_offset, stop_chunk, chunk_size
+                f, self._get_data_objects(), channel_path, chunk_offset, stop_chunk, chunk_size, value_range
         ):
             yield chunk
 
@@ -414,11 +419,12 @@ class TdmsSegment(object):
         for chunk in reader.read_data_chunks(file, data_objects, num_chunks):
             yield chunk
 
-    def _read_channel_data_chunks(self, file, data_objects, channel_path, chunk_offset, stop_chunk, chunk_size):
+    def _read_channel_data_chunks(
+            self, file, data_objects, channel_path, chunk_offset, stop_chunk, chunk_size, value_range):
         """ Read multiple data chunks for a single channel at once
             In the base case we read each chunk individually but subclasses can override this
         """
-        reader = self._get_data_reader()
+        reader = self._get_data_reader(value_range)
         initial_position = file.tell()
         for i, chunk in enumerate(reader.read_channel_data_chunks(
                 file, data_objects, channel_path, chunk_offset, stop_chunk
@@ -426,14 +432,14 @@ class TdmsSegment(object):
             yield chunk
             file.seek(initial_position + (i + 1) * chunk_size)
 
-    def _get_data_reader(self):
+    def _get_data_reader(self, value_range=None):
         endianness = '>' if (self.toc_mask & toc_properties['kTocBigEndian']) else '<'
         if self._have_daqmx_objects():
             return DaqmxDataReader(self.num_chunks, self.final_chunk_lengths_override, endianness)
         elif self._have_interleaved_data():
-            return InterleavedDataReader(self.num_chunks, self.final_chunk_lengths_override, endianness)
+            return InterleavedDataReader(self.num_chunks, self.final_chunk_lengths_override, endianness, value_range)
         else:
-            return ContiguousDataReader(self.num_chunks, self.final_chunk_lengths_override, endianness)
+            return ContiguousDataReader(self.num_chunks, self.final_chunk_lengths_override, endianness, value_range)
 
     def _have_daqmx_objects(self):
         if self.has_daqmx_objects_cached is not None:
@@ -518,8 +524,16 @@ class InterleavedDataReader(BaseDataReader):
         log.debug("Reading interleaved data all at once. total_data_width: %d", total_data_width)
 
         # Read all data into 1 byte unsigned ints first
-        combined_data = read_interleaved_segment_bytes(
-            file, total_data_width, data_objects[0].number_values * num_chunks)
+        if self.value_range is not None:
+            start, stop = self.value_range
+            # The file is already positioned at the first requested chunk.
+            skip = start % data_objects[0].number_values
+            if skip:
+                file.seek(skip * total_data_width, os.SEEK_CUR)
+            num_values = stop - start
+        else:
+            num_values = data_objects[0].number_values * int(num_chunks)
+        combined_data = read_interleaved_segment_bytes(file, total_data_width, num_values)
 
         # Now get arrays for each channel
         channel_data = {}
@@ -554,15 +568,18 @@ class ContiguousDataReader(BaseDataReader):
     def _read_channel_data_chunk(self, file, data_objects, chunk_index, channel_path):
         """ Read data from a chunk for a single channel
         """
-        channel_data = RawChannelDataChunk.empty()
         current_position = file.tell()
         for obj in data_objects:
             number_values = self._get_channel_number_values(obj, chunk_index)
             if obj.path == channel_path:
+                if self.value_range is not None:
+                    start, stop = self.value_range
+                    chunk_start = chunk_index * obj.number_values
+                    skip = max(0, start - chunk_start)
+                    current_position += skip * obj.data_type.size
+                    number_values = max(0, min(number_values, stop - chunk_start) - skip)
                 file.seek(current_position)
-                channel_data = RawChannelDataChunk.channel_data(obj.read_values(file, number_values, self.endianness))
-                current_position = file.tell()
-                break
+                return RawChannelDataChunk.channel_data(obj.read_values(file, number_values, self.endianness))
             elif number_values == obj.number_values:
                 # Seek over data for other channel data
                 current_position += obj.data_size
@@ -572,7 +589,7 @@ class ContiguousDataReader(BaseDataReader):
             else:
                 raise Exception("Cannot skip over channel with unsized type in a truncated segment")
 
-        return channel_data
+        return RawChannelDataChunk.empty()
 
     def _get_channel_number_values(self, obj, chunk_index):
         if self.final_chunk_lengths_override is not None and chunk_index == (self.num_chunks - 1):
