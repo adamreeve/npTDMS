@@ -583,7 +583,7 @@ class TdmsChannel(object):
         elif index is Ellipsis:
             return self.read_data()
         elif isinstance(index, slice):
-            return self._read_slice(index.start, index.stop, index.step)
+            return self._read_slice(index)
         elif isinstance(index, int):
             return self._read_at_index(index)
         else:
@@ -727,6 +727,10 @@ class TdmsChannel(object):
             Set this parameter to False to return raw unscaled data.
             For DAQmx data a dictionary of scaler id to raw scaler data will be returned.
         """
+        # Do all offset and length arithmetic as Python ints, even for narrow NumPy indices.
+        offset = operator.index(offset)
+        if length is not None:
+            length = operator.index(length)
         if self._raw_data is None:
             raw_data = self._read_channel_data(offset, length)
         else:
@@ -834,40 +838,14 @@ class TdmsChannel(object):
             for value in chunk:
                 yield value
 
-    def _read_slice(self, start, stop, step):
-        if step == 0:
+    def _read_slice(self, index):
+        if index.step == 0:
             raise ValueError("Step size cannot be zero")
 
-        # Replace None values with defaults
-        step = 1 if step is None else step
-        if start is None:
-            start = 0 if step > 0 else -1
-        if stop is None:
-            stop = self._length if step > 0 else -1 - self._length
-
-        # Handle negative indices
-        if start < 0:
-            start = self._length + start
-        if stop < 0:
-            stop = self._length + stop
-
-        # Check for empty ranges
-        if stop == start:
-            return np.empty((0, ), dtype=self.dtype)
-        if step > 0 and (stop < start or start >= self._length or stop < 0):
+        # Normalize before computing the span, including for narrow NumPy indices.
+        start, stop, step = index.indices(self._length)
+        if (step > 0 and start >= stop) or (step < 0 and start <= stop):
             return np.empty((0,), dtype=self.dtype)
-        if step < 0 and (stop > start or stop >= self._length or start < 0):
-            return np.empty((0,), dtype=self.dtype)
-
-        # Trim values outside bounds
-        if start < 0:
-            start = 0
-        if start >= self._length:
-            start = self._length - 1
-        if stop > self._length:
-            stop = self._length
-        if stop < -1:
-            stop = -1
 
         # Read data and handle step size
         if step > 0:

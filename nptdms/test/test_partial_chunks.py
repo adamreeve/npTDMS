@@ -137,3 +137,32 @@ def test_channel_windows_preserve_raw_timestamps():
         for chunk in channel.data_chunks(chunk_size=1):
             assert chunk[0].seconds == full[chunk.offset].seconds
             assert chunk[0].second_fractions == full[chunk.offset].second_fractions
+
+
+@pytest.mark.parametrize('offset, length', [(250, np.uint8(7)), (np.uint8(250), 7)])
+def test_partial_read_beyond_numpy_index_width(offset, length):
+    stream = CountingFile()
+    values = np.arange(1, 258, dtype='<i4')
+    with TdmsWriter(stream) as writer:
+        writer.write_segment([ChannelObject('g', 'x', values)])
+    stream.seek(0)
+    with TdmsFile.open(stream) as tdms:
+        stream.sample_bytes = 0
+        actual = tdms['g']['x'].read_data(offset, length)
+        np.testing.assert_array_equal(actual, values[250:257])
+        assert stream.sample_bytes == 7 * values.itemsize
+
+
+@pytest.mark.parametrize('index', [
+    slice(np.uint8(250), None),
+    slice(np.uint8(255), None, -2),
+    slice(np.int8(-7), np.uint64(257)),
+])
+def test_slice_beyond_numpy_index_width(index):
+    stream = CountingFile()
+    values = np.arange(1, 258, dtype='<i4')
+    with TdmsWriter(stream) as writer:
+        writer.write_segment([ChannelObject('g', 'x', values)])
+    stream.seek(0)
+    with TdmsFile.open(stream) as tdms:
+        np.testing.assert_array_equal(tdms['g']['x'][index], values[index])
