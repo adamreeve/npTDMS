@@ -84,3 +84,56 @@ def test_read_only_requested_interleaved_rows(scenario, row_width):
                     np.testing.assert_array_equal(actual, values[start:stop])
                     assert actual.dtype == values.dtype
                     assert stream.sample_bytes == len(actual) * row_width
+
+
+@pytest.mark.parametrize('test_file,expected_data', scenarios.get_scenarios())
+def test_channel_windows(test_file, expected_data):
+    with TdmsFile.open(test_file.get_bytes_io_file()) as tdms:
+        for (group, name), values in expected_data.items():
+            channel = tdms[group][name]
+            chunks = list(channel.data_chunks(chunk_size=np.int32(3)))
+            assert [chunk.offset for chunk in chunks] == list(range(0, len(values), 3))
+            for chunk in chunks:
+                assert chunk.name == name
+                assert len(chunk) == min(3, len(values) - chunk.offset)
+                np.testing.assert_array_equal(chunk[:], values[chunk.offset:chunk.offset + 3])
+
+
+@pytest.mark.parametrize('size, error', [(0, ValueError), (-1, ValueError), (2.5, TypeError)])
+def test_invalid_channel_window(size, error):
+    source, expected = scenarios.chunked_segment().values
+    group, name = next(iter(expected))
+    with TdmsFile.open(source.get_bytes_io_file()) as tdms:
+        with pytest.raises(error):
+            next(tdms[group][name].data_chunks(chunk_size=size))
+
+
+def test_channel_windows_are_lazy_and_include_tail():
+    stream = CountingFile()
+    with TdmsWriter(stream) as writer:
+        writer.write_segment([ChannelObject('g', 'x', np.arange(10, dtype='<i4'))])
+        writer.write_segment([ChannelObject('g', 'x', np.arange(10, 14, dtype='<i4'))])
+    stream.seek(0)
+    with TdmsFile.open(stream) as tdms:
+        channel = tdms['g']['x']
+        chunks = channel.data_chunks(chunk_size=6)
+        stream.sample_bytes = 0
+        first = next(chunks)
+        assert stream.sample_bytes == 24
+        second, last = chunks
+        assert stream.sample_bytes == 56
+        np.testing.assert_array_equal(first[:], np.arange(6))
+        np.testing.assert_array_equal(second[:], np.arange(6, 12))
+        np.testing.assert_array_equal(last[:], [12, 13])
+        assert [len(chunk) for chunk in channel.data_chunks()] == [10, 4]
+
+
+def test_channel_windows_preserve_raw_timestamps():
+    source, expected = scenarios.timestamp_data().values
+    group, name = next(iter(expected))
+    with TdmsFile.open(source.get_bytes_io_file(), raw_timestamps=True) as tdms:
+        channel = tdms[group][name]
+        full = channel[:]
+        for chunk in channel.data_chunks(chunk_size=1):
+            assert chunk[0].seconds == full[chunk.offset].seconds
+            assert chunk[0].second_fractions == full[chunk.offset].second_fractions

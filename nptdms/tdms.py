@@ -4,6 +4,7 @@
 """
 
 from collections import defaultdict, OrderedDict
+import operator
 import numpy as np
 
 from nptdms import scaling, types
@@ -676,12 +677,23 @@ class TdmsChannel(object):
 
         return self._raw_data.scaler_data
 
-    def data_chunks(self):
-        """ A generator that streams chunks data for this channel from disk.
+    def data_chunks(self, chunk_size=None):
+        """ Stream data for this channel from disk.
         This method may only be used when the TDMS file was opened without reading all data immediately.
 
+        :param chunk_size: Optional positive number of samples per chunk. The last chunk may be shorter.
+            By default use the chunks provided by the file reader.
         :rtype: Generator that yields :class:`ChannelDataChunk` objects
         """
+        if chunk_size is not None:
+            chunk_size = operator.index(chunk_size)
+            if chunk_size <= 0:
+                raise ValueError("chunk_size must be positive")
+            for offset in range(0, len(self), chunk_size):
+                data = self._read_channel_data(offset, chunk_size)
+                yield ChannelDataChunk(self, RawChannelDataChunk(data.data, data.scaler_data), offset)
+            return
+
         channel_offset = 0
         for raw_data_chunk in self._read_channel_data_chunks():
             yield ChannelDataChunk(self, raw_data_chunk, channel_offset)
