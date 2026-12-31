@@ -488,7 +488,7 @@ class InterleavedDataReader(BaseDataReader):
     """ Reads data in a TDMS segment with interleaved data
     """
 
-    def read_data_chunks(self, file, data_objects, num_chunks):
+    def read_data_chunks(self, file, data_objects, num_chunks, chunk_offset=0):
         """ Read multiple data chunks at once
         """
         if len(data_objects) == 0:
@@ -497,13 +497,20 @@ class InterleavedDataReader(BaseDataReader):
             set((o.number_values for o in data_objects))) == 1)
         if not same_length:
             raise ValueError("Cannot read interleaved data with different chunk sizes")
-        return [self._read_interleaved_chunks(file, data_objects, num_chunks)]
+        # Only the last physical chunk can be short. Do not decode the next
+        # segment's lead-in as sample rows, even if the file continues.
+        first = data_objects[0]
+        num_values = first.number_values * int(num_chunks)
+        final_lengths = self.final_chunk_lengths_override
+        if num_chunks and final_lengths is not None and chunk_offset + num_chunks == self.num_chunks:
+            num_values -= first.number_values - final_lengths.get(first.path, 0)
+        return [self._read_interleaved_chunks(file, data_objects, num_values)]
 
     def read_channel_data_chunks(self, file, data_objects, channel_path, chunk_offset, stop_chunk):
         """ Read multiple data chunks for a single channel at once
         """
         num_chunks = stop_chunk - chunk_offset
-        all_chunks = self.read_data_chunks(file, data_objects, num_chunks)
+        all_chunks = self.read_data_chunks(file, data_objects, num_chunks, chunk_offset=chunk_offset)
         return [data_chunk_to_channel_chunk(chunk, channel_path) for chunk in all_chunks]
 
     def _read_data_chunk(self, file, data_objects, chunk_index):
@@ -511,15 +518,14 @@ class InterleavedDataReader(BaseDataReader):
         """
         raise NotImplementedError("Reading a single chunk is not implemented for interleaved data")
 
-    def _read_interleaved_chunks(self, file, data_objects, num_chunks):
+    def _read_interleaved_chunks(self, file, data_objects, num_values):
         """Read interleaved data where all channels have a sized data type and the same length
         """
         total_data_width = sum(o.data_type.size for o in data_objects)
         log.debug("Reading interleaved data all at once. total_data_width: %d", total_data_width)
 
         # Read all data into 1 byte unsigned ints first
-        combined_data = read_interleaved_segment_bytes(
-            file, total_data_width, data_objects[0].number_values * num_chunks)
+        combined_data = read_interleaved_segment_bytes(file, total_data_width, num_values)
 
         # Now get arrays for each channel
         channel_data = {}
